@@ -68,7 +68,7 @@ function normalize(o) {
     });
   });
   if (Array.isArray(o.log)) o.log.forEach((l) => {
-    if (l && l.at) s.log.push({id: String(l.id || uid()), rid: String(l.rid || ""), name: String(l.name || ""), at: +l.at, secs: +l.secs || 0, done: +l.done || 0, total: +l.total || 0});
+    if (l && l.at) s.log.push({id: String(l.id || uid()), rid: String(l.rid || ""), name: String(l.name || ""), at: +l.at, secs: +l.secs || 0, done: +l.done || 0, total: +l.total || 0, list: l.list ? 1 : 0});
   });
   s.log.sort((a, b) => b.at - a.at);
   s.fit = cleanFit(o.fit);
@@ -104,7 +104,7 @@ function save() {
 }
 try { if (!localStorage.getItem(KEY)) save(); } catch (e) {}  /* keep the first-run example routines (and their ids) stable */
 
-let view = "home", lastView = "", sheet = null, sheetFresh = false, detailId = null;
+let view = "home", lastView = "", sheet = null, sheetFresh = false, detailId = null, listId = null;
 let draft = null, run = null, savedRun = null, timer = null, wake = null, audioCtx = null, deferredPrompt = null;
 let pendingFocus = null, confirmKey = null, fit = null;
 
@@ -168,7 +168,8 @@ function syncThemeColor() {
 /* ================= views ================= */
 function cardHtml(r, dt) {
   const done = dt[r.id], tot = total(r);
-  const meta = done ? `${ic("check", "sm")}<span>Done today${tot ? ", " + fmtDur(tot) : ""}</span>` : `<span>${esc(metaLine(r))}</span>`;
+  const ln = done ? 0 : listCount(r);
+  const meta = done ? `${ic("check", "sm")}<span>Done today${tot ? ", " + fmtDur(tot) : ""}</span>` : ln ? `<span>Checklist, ${ln} of ${r.steps.length} done</span>` : `<span>${esc(metaLine(r))}</span>`;
   return `<div class="card"><button class="main" data-a="open" data-id="${esc(r.id)}"><h3>${esc(r.name)}</h3><p class="meta">${meta}</p></button>
     <button class="circle${done ? " yel" : ""}" data-a="start" data-id="${esc(r.id)}" aria-label="${done ? "Run " + esc(r.name) + " again" : "Start " + esc(r.name)}">${ic(done ? "check" : "play", "lg")}</button></div>`;
 }
@@ -210,13 +211,34 @@ function detailHtml() {
   return `<div class="bar"><button class="round" data-a="tab" data-t="home" aria-label="Back to routines">${ic("back")}</button>
     <button class="round" data-a="edit" data-id="${esc(r.id)}" aria-label="Edit routine">${ic("edit", "sm")}</button></div>
     <div class="dhead"><h1>${esc(r.name)}</h1><p class="sub">${esc(metaLine(r))}</p>
-    <button class="fitbtn" data-a="fitOpen" data-id="${esc(r.id)}">${ic("shrink", "sm")}Fit to time</button>
+    <div class="pills"><button class="fitbtn" data-a="fitOpen" data-id="${esc(r.id)}">${ic("shrink", "sm")}Fit to time</button>
+    <button class="fitbtn" data-a="listOpen" data-id="${esc(r.id)}">${ic("check", "sm")}Checklist${listCount(r) ? " " + listCount(r) + "/" + r.steps.length : ""}</button></div>
     <p class="muted">${runs.length ? "Done " + runs.length + (runs.length === 1 ? " time" : " times") + ", last " + relDay(runs[0].at).toLowerCase() : "Not done yet"}</p></div>
     <ol class="ol" style="padding-bottom:130px">${r.steps.map((s, i) => `<li><div class="r"><span class="n">${i + 1}</span><span class="nm">${esc(s.name)}</span><span class="du">${fmtDur(s.secs)}</span></div>${subHtml(s)}</li>`).join("")}</ol>
     <div class="dock"><div class="in"><button class="startbtn" data-a="start" data-id="${esc(r.id)}">${ic("play", "lg")}<span class="t"><b>Start</b><span data-eta="${tot}">${etaText(tot)}</span></span></button>
     <button class="circle" data-a="addTo" data-id="${esc(r.id)}" aria-label="Add a step">${ic("plus", "lg")}</button></div></div>`;
 }
 
+
+/* ================= checklist mode =================
+   For days with no time: the same routine as plain tick boxes, no timers. Ticks are kept on this device for the day. */
+const LISTKEY = "routines-list-v1";
+function listLoad() {
+  try { const o = JSON.parse(localStorage.getItem(LISTKEY) || "{}"); return o.day === dayKey(Date.now()) && o.r && typeof o.r === "object" ? o.r : {}; } catch (e) { return {}; }
+}
+let listProg = listLoad();
+function listSave() { try { localStorage.setItem(LISTKEY, JSON.stringify({day: dayKey(Date.now()), r: listProg})); } catch (e) {} }
+const stepOn = (s, p) => s.items.length ? s.items.every((x) => p[x.id]) : !!p[s.id];
+function listCount(r) { const p = listProg[r.id] || {}; return r.steps.filter((s) => stepOn(s, p)).length; }
+function listHtml() {
+  const r = routineById(listId); if (!r) { view = "home"; return homeHtml(); }
+  const p = listProg[r.id] || {}, n = listCount(r), all = n === r.steps.length;
+  return `<div class="bar"><button class="round" data-a="listBack" aria-label="Back to routine">${ic("back")}</button><h1 class="ftitle">Checklist</h1><span class="round ghost" aria-hidden="true"></span></div>
+    <div class="dhead" style="padding-bottom:10px"><h1>${esc(r.name)}</h1><p class="sub" role="status">${n} of ${r.steps.length} done</p></div>
+    <ol class="ol cl" style="padding-bottom:130px">${r.steps.map((s, i) => `<li><button class="ci big" data-a="lstep" data-i="${i}" aria-pressed="${stepOn(s, p)}"><span class="box">${ic("check", "sm")}</span><span class="t">${esc(s.name)}</span></button>
+      ${s.note ? `<p class="snote cn">${esc(s.note)}</p>` : ""}${s.items.map((x) => `<button class="ci sm" data-a="litem" data-id="${esc(x.id)}" aria-pressed="${!!p[x.id]}"><span class="box">${ic("check", "sm")}</span><span class="t">${esc(x.text)}</span></button>`).join("")}</li>`).join("")}</ol>
+    <div class="dock"><div class="in"><button class="startbtn" data-a="lfinish">${ic("check", "lg")}<span class="t"><b>${all ? "All done" : "Finish"}</b><span>${n} of ${r.steps.length} ticked</span></span></button></div></div>`;
+}
 
 /* ================= fit to time ================= */
 const gridFor = (base) => base <= 120 ? 5 : base <= 600 ? 15 : 60;
@@ -329,7 +351,7 @@ function progressHtml() {
   state.log.slice(0, 120).forEach((l) => { const k = dayKey(l.at); if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(l); });
   const body = order.map((k) => {
     const f = groups[k][0], rel = relDay(f.at), label = rel !== "Today" && rel !== "Yesterday" ? new Date(f.at).toLocaleDateString(undefined, {weekday: "short", month: "short", day: "numeric"}) : rel;
-    return `<h3 class="day-h">${esc(label)}</h3>` + groups[k].map((l) => `<div class="log"><div class="t"><b>${esc(l.name)}</b><small>${clock(l.at)}</small></div><div class="r">${l.done}/${l.total} steps<small>${fmt(l.secs)}</small></div></div>`).join("");
+    return `<h3 class="day-h">${esc(label)}</h3>` + groups[k].map((l) => `<div class="log"><div class="t"><b>${esc(l.name)}</b><small>${clock(l.at)}</small></div><div class="r">${l.done}/${l.total} steps<small>${l.list ? "Checklist" : fmt(l.secs)}</small></div></div>`).join("");
   }).join("");
   const s = streak();
   return `<header class="top"><div><h1 class="title">Progress</h1></div><button class="round" data-a="settings" aria-label="Settings">${ic("sliders")}</button></header>
@@ -452,6 +474,7 @@ function render() {
   else if (view === "detail") html = detailHtml();
   else if (view === "edit") html = editHtml();
   else if (view === "fit") html = fitHtml();
+  else if (view === "list") html = listHtml();
   else if (view === "run") html = runHtml();
   else if (view === "done") html = doneHtml();
   if (nav) html += `<nav class="tabs" aria-label="Main"><div class="in"><button data-a="tab" data-t="home"${view === "home" ? ' aria-current="page"' : ""}>${ic("list")}Routines</button><button data-a="tab" data-t="progress"${view === "progress" ? ' aria-current="page"' : ""}>${ic("chart")}Progress</button></div></nav>`;
@@ -743,6 +766,15 @@ function act(a, ds) {
     case "open": openDetail(ds.id); break;
     case "fitOpen": { const r = routineById(ds.id); if (!r) break; const B = (state.fit[r.id] || {}).last || 60; fit = {rid: r.id, B, plan: fitPlan(r, B)}; go("fit"); break; }
     case "fitBack": openDetail(fit.rid); break;
+    case "listOpen": { if (!routineById(ds.id)) break; listId = ds.id; listProg = listLoad(); go("list"); break; }
+    case "listBack": openDetail(listId); break;
+    case "lstep": { const r = routineById(listId), st = r && r.steps[i]; if (!st) break; const p = listProg[r.id] = listProg[r.id] || {};
+      const on = stepOn(st, p); if (st.items.length) st.items.forEach((x) => { if (on) delete p[x.id]; else p[x.id] = 1; }); else if (on) delete p[st.id]; else p[st.id] = 1;
+      vib(10); listSave(); render(); break; }
+    case "litem": { const r = routineById(listId); if (!r) break; const p = listProg[r.id] = listProg[r.id] || {}; if (p[ds.id]) delete p[ds.id]; else p[ds.id] = 1; vib(10); listSave(); render(); break; }
+    case "lfinish": { const r = routineById(listId); if (!r) break; const n = listCount(r); if (!n) { toast("Tick at least one step first"); break; }
+      state.log.unshift({id: uid(), rid: r.id, name: r.name, at: Date.now(), secs: 0, done: n, total: r.steps.length, list: 1}); if (state.log.length > 1000) state.log.length = 1000;
+      save(); delete listProg[r.id]; listSave(); vib([60, 40, 60]); toast("Logged " + n + " of " + r.steps.length + " steps"); go("home"); break; }
     case "fbud": fitSetBudget(ds.d ? fit.B + (+ds.d) : +ds.v); break;
     case "fskip": fit.plan[i].skip = !fit.plan[i].skip; render(); break;
     case "fopen": fit.plan[i].open = !fit.plan[i].open; render(); break;

@@ -303,3 +303,13 @@ textarea.paste{width:100%;min-height:90px;border-radius:18px;border:0;background
 .how{margin:4px 0 8px;padding-left:22px;font-size:14px;line-height:1.45;color:var(--ink)}
 .how li{margin-bottom:6px}
 .btn:disabled{opacity:.5}
+
+.pills{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 2px}
+.pills .fitbtn{margin:0}
+.cl li{gap:2px;padding:6px 10px}
+.cl .ci.big{min-height:54px;font-size:17px;font-weight:700}
+.cl .ci.sm{min-height:44px;font-size:15px;font-weight:500;padding-left:36px}
+.cl .ci.sm .box{width:22px;height:22px}
+.cl .cn{margin:0 0 2px 48px}
+.cl .ci[aria-pressed="true"] .t{color:var(--muted)}
+.cl .ci .box svg{width:14px;height:14px}
