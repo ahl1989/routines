@@ -1,5 +1,5 @@
 /* Offline support: cache the app shell, serve from cache first, refresh in the background. */
-const CACHE = "routines-v7";
+const CACHE = "routines-v8";
 const SHELL = [
   "./",
   "index.html",

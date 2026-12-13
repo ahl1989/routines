@@ -64,7 +64,7 @@ function normalize(o) {
     steps.forEach((t, i) => { const m = Math.round(+r.steps[i].minSecs || 0); t.minSecs = m > 0 ? Math.min(t.secs, Math.max(5, m)) : 0; });
     s.routines.push({
       id: String(r.id || uid()), name: String(r.name || "Untitled routine").slice(0, 60),
-      days: (Array.isArray(r.days) ? r.days : []).filter((d) => d >= 0 && d <= 6), steps
+      days: (Array.isArray(r.days) ? r.days : []).filter((d) => d >= 0 && d <= 6), weekly: !!r.weekly, steps
     });
   });
   if (Array.isArray(o.log)) o.log.forEach((l) => {
@@ -111,8 +111,14 @@ let pendingFocus = null, confirmKey = null, fit = null;
 /* ================= selectors ================= */
 const routineById = (id) => state.routines.find((r) => r.id === id);
 const total = (r) => r.steps.reduce((a, s) => a + s.secs, 0);
+/* weeks start on Monday; a once-a-week routine counts as done if it was finished since then */
+function doneThisWeek() {
+  const m0 = new Date(); m0.setHours(0, 0, 0, 0); m0.setDate(m0.getDate() - ((m0.getDay() + 6) % 7));
+  const m = {}; state.log.forEach((l) => { if (l.at >= m0.getTime()) m[l.rid] = l.at; }); return m;
+}
 function doneToday() { const k = dayKey(Date.now()), m = {}; state.log.forEach((l) => { if (dayKey(l.at) === k) m[l.rid] = 1; }); return m; }
 function daysLabel(r) {
+  if (r.weekly) return "once a week";
   const d = r.days.slice().sort().join("");
   if (!d) return "";
   if (d === "0123456") return "every day";
@@ -166,10 +172,10 @@ function syncThemeColor() {
 }
 
 /* ================= views ================= */
-function cardHtml(r, dt) {
+function cardHtml(r, dt, wk) {
   const done = dt[r.id], tot = total(r);
   const ln = done ? 0 : listCount(r);
-  const meta = done ? `${ic("check", "sm")}<span>Done today${tot ? ", " + fmtDur(tot) : ""}</span>` : ln ? `<span>Checklist, ${ln} of ${r.steps.length} done</span>` : `<span>${esc(metaLine(r))}</span>`;
+  const meta = done ? `${ic("check", "sm")}<span>Done ${wk ? "this week" : "today"}${tot ? ", " + fmtDur(tot) : ""}</span>` : ln ? `<span>Checklist, ${ln} of ${r.steps.length} done</span>` : `<span>${esc(metaLine(r))}</span>`;
   return `<div class="card"><button class="main" data-a="open" data-id="${esc(r.id)}"><h3>${esc(r.name)}</h3><p class="meta">${meta}</p></button>
     <button class="circle${done ? " yel" : ""}" data-a="start" data-id="${esc(r.id)}" aria-label="${done ? "Run " + esc(r.name) + " again" : "Start " + esc(r.name)}">${ic(done ? "check" : "play", "lg")}</button></div>`;
 }
@@ -183,7 +189,9 @@ function homeHtml() {
   const rank = (r) => dt[r.id] ? 2 : (r.days.includes(t) ? 0 : 1);
   const list = state.routines.slice().sort((a, b) => rank(a) - rank(b));
   const sr = savedRun && routineById(savedRun.rid);
-  const rows = (sr ? resumeHtml(sr) : "") + list.filter((r) => !sr || r.id !== sr.id).map((r) => cardHtml(r, dt)).join("");
+  const wkDone = doneThisWeek(), weeklyL = state.routines.filter((r) => r.weekly && (!sr || r.id !== sr.id)).sort((a, b) => (wkDone[a.id] ? 1 : 0) - (wkDone[b.id] ? 1 : 0));
+  const rows = (sr ? resumeHtml(sr) : "") + list.filter((r) => !r.weekly && (!sr || r.id !== sr.id)).map((r) => cardHtml(r, dt)).join("");
+  const weekHtml = weeklyL.length ? `<h2 class="h2">Once a week</h2><div class="rows">${weeklyL.map((r) => cardHtml(r, wkDone, true)).join("")}</div>` : "";
   const now = new Date();
   const wd = now.toLocaleDateString(undefined, {weekday: "long"}), date = now.toLocaleDateString(undefined, {day: "numeric", month: "long"});
   let note = "";
@@ -193,8 +201,9 @@ function homeHtml() {
   }
   return `<header class="top"><div><h1 class="title">${esc(wd)}</h1><p class="sub">${esc(date)}</p></div>
     <button class="round" data-a="settings" aria-label="Settings">${ic("sliders")}</button></header>
-    <main class="pad"><h2 class="h2">Routines</h2>
-    ${rows ? `<div class="rows">${rows}</div>` : `<p class="empty">No routines yet. Tap the yellow button to start from a template or build your own.</p>`}
+    <main class="pad">${rows || !weekHtml ? `<h2 class="h2">Routines</h2>` : ""}
+    ${rows ? `<div class="rows">${rows}</div>` : weekHtml ? "" : `<p class="empty">No routines yet. Tap the yellow button to start from a template or build your own.</p>`}
+    ${weekHtml}
     ${note}</main>
     <div class="fabwrap"><button class="fab" data-a="new" aria-label="New routine">${ic("plus", "lg")}</button></div>`;
 }
@@ -400,8 +409,10 @@ function editHtml() {
     <main class="pad">
     ${d.isNew ? `<div><p class="lbl" style="margin-top:4px">Start from a template</p><div class="hscroll" style="margin-top:10px">${TEMPLATES.map((t, i) => `<button class="chip" data-a="tpl" data-i="${i}">${esc(t.name)}</button>`).join("")}</div></div>` : ""}
     <div><label class="sr" for="rname">Routine name</label><input class="name-in" id="rname" data-f="name" value="${esc(d.name)}" placeholder="Name your routine" maxlength="60" autocomplete="off"></div>
-    <p class="lbl">Days<small>Optional. Scheduled routines are listed first on those days.</small></p>
-    <div class="days">${DAYS.map((n, i) => `<button class="dchip" data-a="day" data-i="${i}" aria-pressed="${d.days.includes(i)}" aria-label="${DAYFULL[i]}">${n}</button>`).join("")}</div>
+    <p class="lbl">How often</p>
+    <div class="bchips" style="margin-top:6px;justify-content:flex-start"><button class="chip" data-a="freq" data-v="0" aria-pressed="${!d.weekly}">Certain days</button><button class="chip" data-a="freq" data-v="1" aria-pressed="${!!d.weekly}">Once a week</button></div>
+    ${d.weekly ? `<p class="muted" style="margin:8px 4px 0">Stays on the home screen until you finish it, then comes back every Monday.</p>` : `<p class="lbl">Days<small>Optional. Scheduled routines are listed first on those days.</small></p>
+    <div class="days">${DAYS.map((n, i) => `<button class="dchip" data-a="day" data-i="${i}" aria-pressed="${d.days.includes(i)}" aria-label="${DAYFULL[i]}">${n}</button>`).join("")}</div>`}
     <p class="lbl">Steps<small>Every step has a timer. Add a checklist, a note, or the shortest time it can shrink to.</small></p>
     <ol class="steps">${d.steps.map((s, i) => stepRow(s, i, d.steps.length)).join("")}</ol>
     <button class="add" data-a="addStep">${ic("plus", "sm")}Add step</button>
@@ -580,8 +591,8 @@ function finishRun() {
 function openEditor(id, from) {
   const r = id ? routineById(id) : null;
   draft = r
-    ? {id: r.id, isNew: false, from: from || "home", name: r.name, days: r.days.slice(), open: -1, sec: "timer", err: "", steps: r.steps.map((s) => ({id: s.id, name: s.name, secs: s.secs, note: s.note || "", minSecs: s.minSecs || 0, items: (s.items || []).map((x) => ({id: x.id, text: x.text}))}))}
-    : {id: uid(), isNew: true, from: "home", name: "", days: [], open: -1, sec: "timer", err: "", steps: [blankStep()]};
+    ? {id: r.id, isNew: false, from: from || "home", name: r.name, days: r.days.slice(), weekly: !!r.weekly, open: -1, sec: "timer", err: "", steps: r.steps.map((s) => ({id: s.id, name: s.name, secs: s.secs, note: s.note || "", minSecs: s.minSecs || 0, items: (s.items || []).map((x) => ({id: x.id, text: x.text}))}))}
+    : {id: uid(), isNew: true, from: "home", name: "", days: [], weekly: false, open: -1, sec: "timer", err: "", steps: [blankStep()]};
   sheet = null; confirmKey = null; view = "edit";
   if (!r) pendingFocus = "rname";
   render();
@@ -590,7 +601,7 @@ function commitDraft() {
   const d = draft;
   const steps = d.steps.map((s) => { const secs = stepSecs(s.secs), m = Math.round(+s.minSecs || 0); return {id: s.id, name: s.name.trim(), secs, minSecs: m > 0 ? Math.min(secs, Math.max(5, m)) : 0, note: (s.note || "").trim(), items: s.items.map((x) => ({id: x.id, text: x.text.trim()})).filter((x) => x.text)}; }).filter((s) => s.name);
   if (!steps.length) return null;
-  return {id: d.id, name: d.name.trim() || "Untitled routine", days: d.days.slice().sort(), steps};
+  return {id: d.id, name: d.name.trim() || "Untitled routine", days: d.weekly ? [] : d.days.slice().sort(), weekly: !!d.weekly, steps};
 }
 function upsert(r) {
   const i = state.routines.findIndex((x) => x.id === r.id);
@@ -816,10 +827,11 @@ function act(a, ds) {
       break;
     /* editor */
     case "cancel": { const back = draft.from, id = draft.id; draft = null; if (back === "detail" && routineById(id)) openDetail(id); else go("home"); break; }
+    case "freq": draft.weekly = ds.v === "1"; render(); break;
     case "day": { const k = draft.days.indexOf(i); if (k >= 0) draft.days.splice(k, 1); else draft.days.push(i); render(); break; }
     case "tpl": {
       const t = TEMPLATES[i];
-      draft.name = t.name; draft.days = t.days.slice(); draft.open = -1;
+      draft.name = t.name; draft.days = t.days.slice(); draft.weekly = false; draft.open = -1;
       draft.steps = t.steps.map(mkStep); render(); break;
     }
     case "addStep": draft.steps.push(blankStep()); draft.open = -1; pendingFocus = "s" + (draft.steps.length - 1); render(); break;
@@ -842,7 +854,7 @@ function act(a, ds) {
     case "dup": {
       const r = commitDraft(); if (!r) { draft.err = "Add at least one step with a name."; render(); break; }
       upsert(r);
-      state.routines.push({id: uid(), name: r.name + " copy", days: r.days.slice(), steps: r.steps.map((s) => ({id: uid(), name: s.name, secs: s.secs, minSecs: s.minSecs, note: s.note, items: s.items.map((x) => ({id: uid(), text: x.text}))}))});
+      state.routines.push({id: uid(), name: r.name + " copy", days: r.days.slice(), weekly: !!r.weekly, steps: r.steps.map((s) => ({id: uid(), name: s.name, secs: s.secs, minSecs: s.minSecs, note: s.note, items: s.items.map((x) => ({id: uid(), text: x.text}))}))});
       save(); draft = null; go("home"); toast("Routine duplicated"); break;
     }
     case "del":
