@@ -606,8 +606,12 @@ function exportFile() {
   toast("Backup file saved");
 }
 function importText(txt) {
-  let n = null; try { n = normalize(JSON.parse(txt)); } catch (e) {}
+  let raw = null, n = null; try { raw = JSON.parse(txt); n = normalize(raw); } catch (e) {}
   if (!n || !n.routines.length) { toast("That backup isn't valid."); return false; }
+  if (raw.merge) {  /* "add these routines": keeps everything already here, replaces a routine only if it has the same id */
+    n.routines.forEach((r) => { const i = state.routines.findIndex((x) => x.id === r.id); if (i >= 0) state.routines[i] = r; else state.routines.push(r); });
+    save(); sheet = null; view = "home"; render(); toast(n.routines.length === 1 ? "Routine added" : n.routines.length + " routines added"); return true;
+  }
   state = n; save(); applyTheme(); sheet = null; view = "home"; render(); toast("Backup restored"); return true;
 }
 
